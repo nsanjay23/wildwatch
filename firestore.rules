@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function ranger() { return signed() && request.auth.token.role == 'ranger' && me().role == 'ranger'; }
+    match /users/{uid} {
+      allow read: if signed() && request.auth.uid == uid;
+      allow update: if signed() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['zone','channels','pushToken'])
+        && request.resource.data.zone is string
+        && exists(/databases/$(database)/documents/zones/$(request.resource.data.zone))
+        && request.resource.data.channels is list
+        && request.resource.data.channels.hasOnly(['sms','whatsapp','voice','push'])
+        && request.resource.data.get('pushToken', '') is string;
+    }
+    match /cameras/{id} { allow read: if ranger(); }
+    match /detections/{id} {
+      allow read: if ranger();
+      allow update: if ranger() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response'])
+        && request.resource.data.response in ['Unassigned','Ranger dispatched','Rescue in progress','Response complete'];
+    }
+    match /zones/{zone} {
+      allow read: if signed();
+      match /alerts/{id} {
+        allow read: if ranger() || (signed() && me().zone == zone);
+        match /feedback/{uid} {
+          allow read: if ranger() || (signed() && uid == request.auth.uid && me().zone == zone);
+          allow create, update: if signed() && request.auth.uid == uid && (ranger() || me().zone == zone)
+            && exists(/databases/$(database)/documents/zones/$(zone)/alerts/$(id))
+            && request.resource.data.keys().hasOnly(['verdict','at'])
+            && request.resource.data.verdict in ['Confirmed','False alarm']
+            && request.resource.data.at == request.time;
+        }
+      }
+    }
+  }
+}

@@ -1,85 +1,90 @@
-// src/pages/UserDashboard.jsx
-import React, { useEffect, useState } from "react";
-import { collection, onSnapshot, query, orderBy, doc, updateDoc } from "firebase/firestore";
-import { db } from "../firebase";
+import React from "react";
+import { isActive, millis, useClock } from "../feed";
+import { Action, FeedStatus, Preferences } from "../panels";
 
-export default function UserDashboard() {
-  const [alert, setAlert] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [location, setLocation] = useState(null);
-  const [userPhone, setUserPhone] = useState(null);
-
-  // Get the user's phone from session storage
-  useEffect(() => {
-    const storedPhone = sessionStorage.getItem("wildwatch_user");
-    if (storedPhone) {
-      setUserPhone(storedPhone);
-    } else {
-      window.location.href = "/";
-    }
-  }, []);
-
-  // Ask for location
-  useEffect(() => {
-    if (userPhone) {
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            const { latitude, longitude } = position.coords;
-            setLocation({ latitude, longitude });
-
-            const userDocRef = doc(db, "users", userPhone);
-            updateDoc(userDocRef, {
-              location: {
-                lat: latitude,
-                lon: longitude,
-              },
-              lastUpdatedLocation: new Date(),
-            })
-            .then(() => console.log("User location saved to Firestore."))
-            .catch((err) => console.error("Error saving location: ", err));
-          },
-          (err) => {
-            console.warn("User denied location access.", err.message);
-          }
-        );
-      }
-    }
-  }, [userPhone]);
-
-  // Listen for alerts
-  useEffect(() => {
-    const q = query(collection(db, "detections"), orderBy("timestamp", "desc"));
-    const unsub = onSnapshot(q, (snap) => {
-      const latest = snap.docs[0]?.data();
-      
-      if (latest?.zone === "C") {
-        setAlert(latest);
-      }
-      setLoading(false);
-    });
-    return unsub;
-  }, []);
-
-  return (
-    <div className="container">
-      <h2>🏡 User Dashboard</h2> {/* <-- CHANGED */}
-
-      {loading && <p>Loading alerts...</p>}
-
-      {!loading && alert ? (
-        <div className="alert-box">
-          🚨 {alert.species} detected near your area!
-        </div>
-      ) : (
-        !loading && <p>No current alerts 😊</p>
-      )}
-
-      {location && (
-        <p style={{ fontSize: "0.8em", color: "#888", marginTop: "20px" }}>
-          Your location is protected and being monitored.
+export default function Resident({
+  items,
+  status,
+  lastSignal,
+  profile,
+  zones,
+  onSave,
+  onFeedback,
+}) {
+  const now = useClock();
+  const signalMissing =
+    lastSignal !== undefined && now - millis(lastSignal) > 45000;
+  const active = items.filter(
+    (i) => i.zone === profile.zone && isActive(i, now),
+  );
+  const recent = items
+    .filter((i) => i.zone === profile.zone && !isActive(i, now))
+    .slice(0, 10);
+  function row(item, open) {
+    return (
+      <article className="panel incident" key={item.id}>
+        <span className={"badge " + (open ? "warn" : "")}>
+          {open ? "Active warning" : "Ended"}
+        </span>
+        <h3>{item.species}</h3>
+        <p>
+          Zone {item.zone} · {new Date(millis(item.timestamp)).toLocaleString()}
         </p>
+        <p>{item.response || "Awaiting ranger response"}</p>
+        <div className="actions">
+          {["Confirmed", "False alarm"].map((v) => (
+            <Action key={v} run={() => onFeedback(item, v)}>
+              {v === "Confirmed" ? "Confirm sighting" : "Report false alarm"}
+            </Action>
+          ))}
+        </div>
+      </article>
+    );
+  }
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <h1>Community alerts</h1>
+          <p>
+            {profile.zone
+              ? "Monitoring zone " + profile.zone
+              : "Choose the area you want to monitor."}
+          </p>
+        </div>
+        {profile.zone && (
+          <FeedStatus
+            status={
+              status === "Connected" && signalMissing
+                ? "Camera signal unavailable"
+                : status
+            }
+          />
+        )}
+      </div>
+      {profile.zone && (
+        <>
+          <h2>Current warnings</h2>
+          {active.map((i) => row(i, true))}
+          {!active.length && (
+            <div className="panel empty">
+              {(status === "Connected" && !signalMissing) ||
+              status === "Simulation"
+                ? "No active warnings for this zone."
+                : status === "Connecting"
+                  ? "Loading zone warnings…"
+                  : "Current warning status unavailable."}
+            </div>
+          )}
+          {!!recent.length && (
+            <>
+              <h2>Recent warnings</h2>
+              {recent.map((i) => row(i, false))}
+            </>
+          )}
+        </>
       )}
-    </div>
+      <Preferences {...{ profile, zones, onSave }} />
+    </>
   );
 }

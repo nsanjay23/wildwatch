@@ -108,6 +108,11 @@ yarn-error.log
 
 # React build output
 frontend/build/
+__pycache__/
+ai/.runtime/
+*.queue.sqlite*
+*.camera.json
+frontend/.preview/
 
 
 # --- OS JUNK FILES ---
